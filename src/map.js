@@ -79,21 +79,34 @@ function pathFor(geometry) {
 // Colour
 // ---------------------------------------------------------------------------
 
-function colorFor(country) {
-  if (!country) return 'url(#not-researched)';
+// The single source of truth for "which category is this country in, given what
+// the map is currently coloured by". Colour, legend counts and filtering all
+// derive from it, so the three can never disagree about a country.
+function categoryOf(country) {
+  if (!country) return null;
 
   if (state.indicator) {
     // Indicator mode is restricted to countries with real indicator research;
     // everything else reads as No data rather than as a false negative.
-    if (country.tier === 'status') return VALUE.nodata.color;
-    return valueOf(country.indicators[state.indicator]?.written).color;
+    if (country.tier === 'status') return VALUE.nodata.key;
+    return valueOf(country.indicators[state.indicator]?.written).key;
   }
-  return STATUS[country.status].color;
+  return country.status;
+}
+
+// The active colour scale — STATUS keys by default, VALUE keys in indicator mode.
+function scale() {
+  return state.indicator ? VALUE : STATUS;
+}
+
+function colorFor(country) {
+  if (!country) return 'url(#not-researched)';
+  return scale()[categoryOf(country)].color;
 }
 
 function dimmed(country) {
   if (!state.filter) return false;
-  return !country || country.status !== state.filter;
+  return categoryOf(country) !== state.filter;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,15 +207,36 @@ function paint() {
 // Header
 // ---------------------------------------------------------------------------
 
+// Legislation-status legend. "No data" is omitted deliberately: every covered
+// country has a status, so an always-zero entry would be noise.
+const STATUS_LEGEND = ['regulated', 'local', 'prohibited', 'unregulated'];
+
+// Indicator legend. "No data" IS shown here — it is the majority category for
+// most indicators (only full/partial-profile countries carry values), so
+// leaving it out would make the map look unexplained rather than tidy.
+const VALUE_LEGEND = ['required', 'notrequired', 'mixed', 'nodata'];
+
+// The legend must describe whatever the map is currently coloured by. In
+// "Colour by" mode the swatches carry indicator values (Required / Not
+// required / Mixed / No data), so keeping the legislation-status wording would
+// mislabel every colour on screen.
 function renderLegend() {
   const el = $('#legend');
   el.innerHTML = '';
-  for (const key of ['regulated', 'local', 'prohibited', 'unregulated']) {
-    const s = STATUS[key];
-    const n = state.atlas.countries.filter((c) => c.status === key).length;
+
+  const sc = scale();
+  const keys = state.indicator ? VALUE_LEGEND : STATUS_LEGEND;
+  const labelFor = state.indicator ? valueLabel : statusLabel;
+
+  for (const key of keys) {
+    const n = state.atlas.countries.filter((c) => categoryOf(c) === key).length;
     const b = document.createElement('button');
+    // The swatch stays visible at zero so the legend still explains the scale,
+    // but the filter is disabled — selecting an empty category would dim every
+    // country on the map and read as a broken view.
+    b.disabled = n === 0;
     b.setAttribute('aria-pressed', String(state.filter === key));
-    b.innerHTML = `<span class="sw" style="background:${s.color}"></span>${esc(statusLabel(key))}<span class="count">${n}</span>`;
+    b.innerHTML = `<span class="sw" style="background:${sc[key].color}"></span>${esc(labelFor(key))}<span class="count">${n}</span>`;
     b.onclick = () => { state.filter = state.filter === key ? null : key; renderLegend(); paint(); };
     el.appendChild(b);
   }
@@ -229,6 +263,11 @@ function renderIndicatorPicker() {
   }
   sel.onchange = () => {
     state.indicator = sel.value || null;
+    // A filter key belongs to the scale it was picked from: leaving "prohibited"
+    // active while the legend now offers Required/Not required would dim the map
+    // against a category no longer on screen.
+    state.filter = null;
+    renderLegend();
     paint();
     if (state.selected) openCountry(state.selected);
   };
@@ -316,19 +355,32 @@ function openCountry(iso3) {
   // the sheet's English column. If a translated summary exists, use it;
   // otherwise fall back to English WITH a visible marker — invisible fallback
   // in a policy document is a correctness problem (PRD.md §8).
+  //
+  // The marker is a small "EN" chip, not a dotted underline through the prose.
+  // §8 requires the fallback to be *visible*; it does not require it to look
+  // like a spellcheck error on every line. That distinction matters here
+  // because the locale files carry no `summary` translations at all yet, so in
+  // Spanish and French this fires on all 95 countries that have a summary — and
+  // a marker that is always on carries no information while making finished
+  // prose look broken. The chip states the same fact once, per block.
+  //
+  // The two cases are not the same fact, and the tooltip says which is which:
+  // a summary is translatable and simply has not been translated; Notes are
+  // English-only by design, because machine-translating a statement of law
+  // under a GNPT banner is a risk the project declined to take (§8).
   const nonEnglish = currentLang() !== 'en';
-  const fallbackMark = nonEnglish ? ' class="summary i18n-missing" title="Untranslated — showing English"' : ' class="summary"';
+  const enChip = (titleKey) => (nonEnglish
+    ? `<span class="lang-chip" title="${esc(t('ui', titleKey))}">EN</span>`
+    : '');
 
   if (c.summary) {
     const localized = summaryOf(c.iso3);
     if (localized) html += `<blockquote class="summary">${linkify(localized)}</blockquote>`;
-    else html += `<blockquote${fallbackMark}>${linkify(c.summary)}</blockquote>`;
+    else html += `<blockquote class="summary">${linkify(c.summary)}${enChip('lang.fallback.summary')}</blockquote>`;
   }
   if (c.statusNotes) {
-    // Sheet-sourced prose; always English. Marked as fallback in non-English UI.
-    html += nonEnglish
-      ? `<p class="summary i18n-missing" style="font-size:13px;color:var(--ink-soft)" title="Untranslated — showing English">${linkify(c.statusNotes)}</p>`
-      : `<p class="summary" style="font-size:13px;color:var(--ink-soft)">${linkify(c.statusNotes)}</p>`;
+    // Sheet-sourced prose; always English, by design rather than by omission.
+    html += `<p class="summary" style="font-size:13px;color:var(--ink-soft)">${linkify(c.statusNotes)}${enChip('lang.fallback.notes')}</p>`;
   }
 
   if (c.statusSource) {
@@ -482,10 +534,9 @@ function wireInteraction() {
 
     let line;
     if (state.indicator) {
-      const v = c.tier === 'status' ? VALUE.nodata : valueOf(c.indicators[state.indicator]?.written);
-      line = `${indicatorName(state.indicator)} — ${valueLabel(v.key)}`;
+      line = `${indicatorName(state.indicator)} — ${valueLabel(categoryOf(c))}`;
     } else {
-      line = statusLabel(c.status);
+      line = statusLabel(categoryOf(c));
     }
     tip.innerHTML = `<div class="t-name">${esc(countryName(c.iso3))}</div><div class="t-status">${esc(line)}</div>`;
     tip.classList.add('on');

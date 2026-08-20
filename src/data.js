@@ -4,6 +4,7 @@
 // map and the comparison view can never disagree about what the data says.
 
 import { buildAtlas } from './parse-atlas.js';
+import { initSourceLinks } from './sources.js';
 import { resolveISO3 } from './iso3.js';
 import { CONFIG } from '../config.js';
 
@@ -17,6 +18,11 @@ export async function fetchWithTimeout(url, ms, opts = {}) {
 }
 
 export async function loadAtlas() {
+  // Source links recovered from the sheet's HTML publish (see sources.js).
+  // Kicked off here so all three pages get them from one place, and awaited at
+  // the end rather than up front — it must never delay or break the atlas.
+  const recoveredLinks = initSourceLinks('data/source-links.json', CONFIG.localTimeoutMs);
+
   try {
     const res = await fetchWithTimeout(CONFIG.sheetCSV, CONFIG.liveTimeoutMs);
     const atlas = buildAtlas(await res.text(), { resolveISO3 });
@@ -25,12 +31,15 @@ export async function loadAtlas() {
     if (atlas.countries.length < CONFIG.minCountries) {
       throw new Error(`only ${atlas.countries.length} countries parsed`);
     }
+    await recoveredLinks;
     return { atlas, live: true, note: null };
   } catch (err) {
     // Fall back to the baked snapshot — but bound this too, so a dead host
     // surfaces an error in a couple of seconds rather than stalling on TCP.
     const res = await fetchWithTimeout('data/atlas.json', CONFIG.localTimeoutMs);
-    return { atlas: await res.json(), live: false, note: err.message };
+    const atlas = await res.json();
+    await recoveredLinks;
+    return { atlas, live: false, note: err.message };
   }
 }
 
@@ -66,4 +75,4 @@ export const esc = (s) =>
 
 // Source parsing lives in sources.js — re-exported here so pages have a single
 // import for everything data-related.
-export { renderSources, parseSources, sourceToText } from './sources.js';
+export { renderSources, parseSources, sourceToText, recoveredLinkCount } from './sources.js';

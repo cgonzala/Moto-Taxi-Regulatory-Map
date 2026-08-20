@@ -81,7 +81,9 @@
     "sources.needsCitation.title": "No se registró cita — solo un enlace. Necesita una cita legal adecuada en la hoja.",
     "sources.via": "vía",
     "sources.via.title": "Repositorio de terceros, no la autoridad emisora. El enlace puede no ser duradero.",
-    "sources.noLink.title": "No se registró enlace en la hoja.",
+    "lang.fallback.summary": "Se muestra en inglés — todavía no se ha publicado una traducción de este resumen.",
+    "lang.fallback.notes": "Las notas se publican solo en inglés: una declaración jurídica nunca se traduce automáticamente.",
+    "sources.noLink.title": "No hay enlace en línea registrado para esta cita.",
 
     "documents.official": "fuente oficial",
     "documents.scanned": "escaneado — texto no consultable",

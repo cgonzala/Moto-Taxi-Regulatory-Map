@@ -81,7 +81,9 @@
     "sources.needsCitation.title": "Aucune citation enregistrée — seulement un lien. Nécessite une citation juridique dans la feuille.",
     "sources.via": "via",
     "sources.via.title": "Dépôt tiers, pas l'autorité émettrice. Le lien peut ne pas être durable.",
-    "sources.noLink.title": "Aucun lien enregistré dans la feuille.",
+    "lang.fallback.summary": "Affiché en anglais — aucune traduction de ce résumé n'a encore été publiée.",
+    "lang.fallback.notes": "Les notes sont publiées en anglais uniquement : un énoncé de droit n'est jamais traduit automatiquement.",
+    "sources.noLink.title": "Aucun lien en ligne enregistré pour cette citation.",
 
     "documents.official": "source officielle",
     "documents.scanned": "numérisé — texte non consultable",

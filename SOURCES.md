@@ -28,6 +28,15 @@ You would see a perfect-looking sheet and a site with no working links.
 So: type or paste the bare URL into the cell, as its own field after a `|`.
 It will look plain in the sheet. That is correct.
 
+> **This is now the single largest gap in the atlas.** Measured 19 Aug 2026: **252 of 523**
+> source entries carry a citation with no URL the site can see. On the site they render as
+> plain grey text — correct behaviour, and indistinguishable from an interview that was
+> never online, because the code has no way to tell the two apart.
+>
+> There is no fix on the site side. The published CSV is the only thing the atlas can
+> read, and Google does not put link targets in it. The URL has to exist as text in a
+> cell. §7 has the worklist.
+
 ---
 
 ## 2. The three fields
@@ -99,6 +108,9 @@ Interview with Paul King'ori, NTSA (Nairobi, 2024)
 
 Just the citation field. The site renders it as plain text, not a broken link.
 
+This is the *only* case where a citation should have no URL. If a document exists online
+and the site shows it as plain text, the URL did not survive the export — see §1.
+
 ---
 
 ## 5. Multiple sources in one cell
@@ -131,26 +143,75 @@ These are real entries from the current sheet.
 
 ## 7. Where the work is
 
-As of the current sheet, of **428 source entries**:
+Counted 19 Aug 2026 from `data/atlas.json`, one row per source entry (an entry repeated
+across several indicator cells is counted each time). **523 entries:**
 
 | Status | Count | What it means |
 |---|---|---|
-| Has a written citation | 231 | Fine as-is; add URL/pinpoint when convenient |
-| **Bare URL, no citation** | **197** | **Renders as a hostname and is flagged "needs citation"** |
+| **Citation, NO link** | **252** | **Renders as plain grey text. Not clickable — the URL is not in the CSV** |
+| **Bare URL, no citation** | **221** | **Renders as a hostname and is flagged "needs citation"** |
+| Citation *and* link — the target format | 14 | The documented format in §2. Currently 3% of entries |
+| Pinpoint only, or unparseable | 36 | e.g. a bare `Art. 6` with nothing to attach it to |
+| Has a pinpoint | 44 | The rest could use `Art. X` |
 | On a third-party host | 9 | Renders with a *via …* durability flag |
-| Has a pinpoint | 35 | The rest could use `Art. X` |
 | Has a year | 0 | None currently parse — years aren't in parentheses yet |
 
-The 197 are the priority. They currently render as `new.kenyalaw.org` with an
-orange **needs citation** tag, which is honest but not citable by a regulator.
+Two separate jobs, and the first is now the larger one:
 
-**To find them:** open the **Data** page, and look for the "needs citation" tag in
-the Source column. The worst concentrations are **Tanzania (23), Kenya (17),
-Cameroon (11), Ghana (7)**.
+**Job 1 — the 252 missing links.** These are the ones that look finished in the sheet and
+broken on the site. The good news is that 252 entries are only **109 distinct citations
+across 41 countries**, because the same instrument is cited across many indicator rows —
+so it is ~109 URL lookups, not 252. Worst concentrations by entries: **Brazil (23),
+Venezuela (23), Rwanda (20), Angola (19), Sierra Leone (16), Thailand (16), Republic of the
+Congo (15), India (14)**. Rwanda, Angola and India are the cheapest wins — 20, 19 and 14
+entries fixed by 3, 3 and 2 lookups respectively.
+
+**To find them:** `data/non_url_refs.csv` already lists every one, with country, topic and
+the reference text. Fill a URL against each distinct reference and paste it into the sheet
+as a `|` field.
+
+**Job 2 — the 221 bare URLs.** These have a working link but no citation a regulator can
+quote. They render as `new.kenyalaw.org` with an orange **needs citation** tag, which is
+honest but not citable. **To find them:** open the **Data** page and look for that tag in
+the Source column.
+
+Fixing an entry from either pile means writing the full §2 format, so the two jobs converge
+on the same 14-entry target shape.
 
 ---
 
-## 8. Quick reference card
+## 8. Recovering the links that are already in the sheet
+
+Job 1 in §7 is 252 entries where a URL *was* attached with Ctrl+K and the CSV export
+threw it away. Those links still exist — just not in the CSV. The sheet's **HTML**
+publish keeps its anchors, so they can be recovered without anyone re-typing a URL:
+
+```
+node scripts/extract-source-links.mjs
+```
+
+It fetches the HTML view of the Regulations tab, pulls the `<a href>` out of every
+Source cell, unwraps Google's redirector, and writes `data/source-links.json`. The site
+merges that file in at runtime: a citation with no URL in the CSV becomes a working link
+if the sheet had one. Nothing is guessed — every URL was authored in the sheet against
+the citation it is attached to.
+
+Two things worth knowing:
+
+- **It refuses to write a wrong link.** The HTML view is a rendering, not an API, so the
+  script re-parses it back into CSV, runs it through the same parser the site uses, and
+  aborts unless the result matches `data/atlas.json` country-for-country. A citation text
+  that points at two different documents is reported and dropped rather than guessed at.
+- **It does not replace §1.** Recovered links live in a generated file that has to be
+  regenerated whenever the sheet changes. A URL pasted as plain text is in the CSV
+  itself, needs no script, and is what every new entry should use.
+
+If the machine running it can't reach `docs.google.com`, save the published page from a
+browser and pass it in: `--html <saved-file>`.
+
+---
+
+## 9. Quick reference card
 
 ```
 LEGISLATION   Instrument n°X (Country, Year) | URL | Art. N

@@ -17,6 +17,13 @@
 //
 // Legacy entries (bare URLs, or "Title; https://…") still parse; they just
 // render without a pinpoint and are flagged as needing a citation.
+//
+// A citation with no URL renders as PLAIN TEXT, never as a dead link — see
+// renderSources() below. This is the correct outcome for an interview or a
+// document that is not online, but it is also what a Sheets Ctrl+K hyperlink
+// degrades to: the published CSV carries only the display text and discards the
+// link target, so there is nothing here to render. Recovering those URLs is a
+// sheet-authoring fix, not a code fix. SOURCES.md §1 and §7.
 
 // Hosts that are mirrors/uploads rather than the issuing authority. A researcher
 // wants to know when a citation rests on one of these, because they rot and
@@ -58,6 +65,52 @@ export function splitSources(raw) {
     .filter(Boolean);
 }
 
+// ---------------------------------------------------------------------------
+// Links recovered from the sheet's HTML publish
+//
+// A Source cell authored with Ctrl+K keeps its target in the sheet's
+// formatting, and the CSV export drops it (SOURCES.md §1) — 252 of 523 entries
+// as of Aug 2026. scripts/extract-source-links.mjs reads those anchors out of
+// the HTML view and writes data/source-links.json; this is where they are put
+// back. Nothing here is inferred: every URL was authored in the sheet against
+// the citation it is attached to.
+//
+// Strictly additive. No file, a stale file, or a malformed file all degrade to
+// exactly the old behaviour — plain text, no link.
+// ---------------------------------------------------------------------------
+
+let RECOVERED = new Map();
+
+// The lookup key. The extractor imports THIS function rather than copying it,
+// so the two sides cannot drift apart and start missing every lookup.
+export function normCitation(s) {
+  return String(s ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+    .replace(/[.,;:()[\]"'’“”|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Own fetch rather than data.js's fetchWithTimeout: data.js imports this
+// module, so importing it back would be a cycle.
+export async function initSourceLinks(url = 'data/source-links.json', ms = 8000) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(ms) });
+    if (!res.ok) return false;
+    const json = await res.json();
+    const entries = Object.entries(json?.links ?? {});
+    RECOVERED = new Map(entries);
+    return entries.length > 0;
+  } catch {
+    RECOVERED = new Map();
+    return false;
+  }
+}
+
+export function recoveredLinkCount() { return RECOVERED.size; }
+
 export function parseSource(entry) {
   const fields = entry.split('|').map((f) => f.trim()).filter(Boolean);
 
@@ -77,6 +130,13 @@ export function parseSource(entry) {
     if (PINPOINT_RE.test(f) && !pinpoint) { pinpoint = f; continue; }
     if (!citation) citation = f;
     else if (!pinpoint) pinpoint = f;
+  }
+
+  // No URL in the CSV, but the sheet had one attached to this citation.
+  let recovered = false;
+  if (!url && citation) {
+    const hit = RECOVERED.get(normCitation(citation));
+    if (hit) { url = hit; recovered = true; }
   }
 
   const { host, thirdParty, official } = url ? classifyHost(url) : { host: '', thirdParty: false, official: false };
@@ -104,6 +164,7 @@ export function parseSource(entry) {
     official,
     year,
     untitled,
+    recovered,
   };
 }
 
@@ -125,7 +186,7 @@ function i18nLabels() {
     needs:   t('ui', 'sources.needsCitation'),
     needsTip:t('ui', 'sources.needsCitation.title'),
   } : {
-    noLink:  'No link recorded in the sheet.',
+    noLink:  'No online link recorded for this citation.',
     via:     'via',
     viaTip:  'Third-party repository, not the issuing authority. Link may not be durable.',
     needs:   'needs citation',

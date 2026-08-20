@@ -81,7 +81,9 @@
     "sources.needsCitation.title": "No citation recorded — only a link. Needs a proper legal citation in the sheet.",
     "sources.via": "via",
     "sources.via.title": "Third-party repository, not the issuing authority. Link may not be durable.",
-    "sources.noLink.title": "No link recorded in the sheet.",
+    "lang.fallback.summary": "Shown in English — no translation of this summary has been published yet.",
+    "lang.fallback.notes": "Notes are published in English only: a statement of law is never machine-translated.",
+    "sources.noLink.title": "No online link recorded for this citation.",
 
     "documents.official": "official source",
     "documents.scanned": "scanned — text not searchable",
