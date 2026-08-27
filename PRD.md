@@ -430,3 +430,399 @@ rather than silently vanishing from the map.
   vocabulary before publication?
 - **Update cadence** — how often will the sheet change, and should the baked snapshot be
   refreshed on a schedule?
+<<<<<<< Updated upstream
+=======
+- **Sub-national vocabulary** (§14.2) — does the owner accept `National only` as a fourth
+  sheet value? Nothing else in §14 can be built until this is settled, because it
+  determines what the map is allowed to say about a federal country.
+- **Notes authority** (§14.6) — once a `Cities` tab exists, which wins when the country
+  Notes and the city block disagree, and who edits the loser?
+- **Admin-1 editorial position** (§14.5) — §9 states a position on disputed admin-0
+  boundaries; the equivalent for admin-1 (most sharply Jammu & Kashmir / Ladakh) is
+  undecided.
+- **Sub-national scope** — states and cities for the four federal countries is clear;
+  is city-level data in scope for non-federal countries with strong city regulation
+  (Kenya, Vietnam, Guatemala), and if so how is "which cities" bounded?
+
+---
+
+## 14. Sub-national regulation (planned, post-v1)
+
+Deferred from v1 (§7.2) and specified here for implementation. The research is already
+being collected: sub-national data will arrive as **additional tabs of the same Google
+Sheet** described in §2.1, in a format close to the `Regulations` tab.
+
+The design principle is the same one that makes §3 affordable: **one parser, one data
+model, one set of vocabulary rules, extended rather than duplicated.** Nothing in this
+section requires a second codebase, a framework, or a backend.
+
+### 14.1 Scope
+
+- **States / provinces** — first-level administrative divisions, rendered as polygons.
+  The priority set is the federal countries named in §7.2: **India, Mexico, Brazil,
+  Nigeria.**
+- **Cities** — rendered as points, not polygons. Cities are where most of the interesting
+  moto-taxi regulation actually happens (Nairobi's CBD ban, Hanoi's Ring Road 1
+  phase-out, Antigua Guatemala's app ban), and they are far cheaper to ship than
+  admin-1 boundaries.
+
+Not every country will have sub-national data, and that is expected. Coverage is
+declared, never implied — the same position §2.4 takes on the two-tier problem.
+
+### 14.2 The three-state problem — a vocabulary decision needed before build
+
+At national level a status column has two useful answers plus "no data" (§4.2). At
+sub-national level there are **three**, and the current vocabulary can only express two:
+
+| Situation | Current vocabulary | Correct reading |
+|---|---|---|
+| This state has its own instrument addressing moto-taxis | `Present` | **Regulated by this state** |
+| Researched; this state has no instrument, national law governs | *(none)* | **National law only** |
+| Researched; neither national nor state law addresses the sector | `Not present` | **Unregulated** |
+| Not researched | blank / `No data` | **No data** |
+
+Without the second row, "no state law" and "no law at all" collapse into the same colour
+and the map misreports federal countries — which are precisely the countries this feature
+exists to serve.
+
+**Proposal, requiring the owner's sign-off:** add one sheet value, `National only`, valid
+in the status column *and* in every indicator column of the sub-national tabs (a state may
+be silent on helmets while national law requires them). Published labels:
+
+| In the sheet | Published label (status) | Published label (indicator) |
+|---|---|---|
+| `National only` | **National law only** | **Per national law** |
+
+**Rendering:** `National only` is drawn as the parent country's national colour with a
+visible hatch or reduced saturation, so inheritance reads as inheritance. This is *not* a
+contradiction of §14.6's no-inheritance rule: a researched "national law applies" is a
+finding and may be shown as a marked tint of the national colour; an **un**researched unit
+must never be given the national colour, and stays No data.
+
+### 14.3 Sheet tab format
+
+Two new tabs, kept separate because states and cities are different objects with different
+join keys and different geometry. A single combined tab would force every row to carry
+columns that apply to only half the data.
+
+Both tabs keep the `Regulations` conventions exactly: **two header rows** (row 1 sparse
+group labels that forward-fill, row 2 indicator names), then each place occupies a
+**4-row block** with `Written` / `Enforced` / `Source` / `Notes` in the row-label column.
+
+#### `States` tab
+
+| Col | Header | Content | Required |
+|---|---|---|---|
+| A | `Country` | Parent country, spelled **exactly** as in the `Regulations` tab | first row of each block |
+| B | `State` | Display name of the unit, as officially used | first row of each block |
+| C | `ISO 3166-2` | e.g. `NG-LA`, `MX-JAL`, `IN-MH`, `BR-SP` | first row of each block |
+| D | `Summary` | One-sentence summary, mirrors column B of `Regulations` | optional |
+| E | `Row` | `Written` \| `Enforced` \| `Source` \| `Notes` | every row |
+| F… | indicators | First indicator column **must** be the legislation status | — |
+
+#### `Cities` tab
+
+| Col | Header | Content | Required |
+|---|---|---|---|
+| A | `Country` | Parent country, exact `Regulations` spelling | first row of each block |
+| B | `City` | Display name | first row of each block |
+| C | `Admin-1` | State/province containing the city — disambiguates same-named cities and groups the view | recommended |
+| D | `Latitude` | Decimal degrees, WGS 84, 4 dp is ample | first row of each block |
+| E | `Longitude` | Decimal degrees, WGS 84 | first row of each block |
+| F | `Summary` | One sentence | optional |
+| G | `Row` | `Written` \| `Enforced` \| `Source` \| `Notes` | every row |
+| H… | indicators | First indicator column **must** be the legislation status | — |
+
+Coordinates live in the sheet rather than in a repo-side gazetteer so that §1's
+"the Google Sheet is the only source of truth" continues to hold, and so adding a city
+never requires a code change. They are validated at build time (§14.7).
+
+#### Rules the tabs must follow
+
+1. **Both the parent country and the place name appear on the first row of every block.**
+   Do not rely on forward-fill for the country. The parser starts a new block when the
+   place column is non-empty, and reads the parent from the same row — one unambiguous
+   rule, and a researcher can reorder or insert blocks without breaking the join.
+2. **Indicator names that mean the same thing must be spelled identically** to the
+   `Regulations` tab. Identical spelling produces an identical slug, which is what makes
+   a state's value directly comparable to its country's — and it reuses the existing
+   `indicator.<slug>` locale keys. A sub-national-only indicator is allowed but must be
+   added to all three locale files. (Note: `es.json` and `fr.json` are each already
+   missing one `indicator.*` key relative to `en.json`, so "reuses the existing keys" is
+   only true once that gap is closed.)
+3. **The first indicator column is the legislation status.** The parser identifies the
+   status column positionally (`isLegislation`), so this is structural, not cosmetic.
+4. **A sub-national tab may carry a subset of the 33 indicators.** Schema is derived from
+   the header rows per tab, so a shorter tab needs no code change.
+5. **No duplicate `(country, place)` blocks**, and nameless trailing blocks are dropped —
+   the same guard as §2.3.1, which the sheet has produced before.
+6. **Each tab must be individually published to the web.** The CSV endpoint is the §2.1
+   URL with a different `gid`. The `Access-Control-Allow-Origin: *` header must be
+   re-verified per tab; a tab that is present in the document but not published is
+   invisible to the browser.
+
+### 14.4 Parser and pipeline
+
+**The one change that must be made before there is data to break.** `src/parse-atlas.js`
+currently hardcodes its column roles — `FIRST_INDICATOR_COL = 3`, with name, summary and
+row label at columns 0, 1 and 2 — and starts a new block when column 0 is non-empty. Both
+assumptions fail on the tabs above: the parent-country column shifts every indicator, and
+a country name repeats down the sheet.
+
+Replace the constants with **header-driven role detection**: read row 2, match the known
+role headers (`Country`, `State`/`City`, `ISO 3166-2`, `Latitude`, `Longitude`, `Summary`,
+`Row`), and treat the first column after `Row` as the first indicator. A missing required
+role is a **loud build failure**, not a silent mis-parse. Positional fallback stays for the
+`Regulations` tab so nothing about v1 changes.
+
+**Loading.** `config.js` grows from a single `sheetCSV` to a tab map — `regulations`,
+`states`, `cities` — each with its own `gid` and its own sanity floor (the §3
+`minCountries` guard, per tab). The sub-national tabs are **not** fetched in the
+`Promise.all` that gates first paint; they load lazily when a user first opens
+sub-national data, and are baked to a snapshot for the offline path. Landing-page payload
+and time-to-first-map are unchanged, and a mid-edit `States` tab cannot blank the world
+map.
+
+> Trap: the sheet URL is currently written **twice** — in `config.js` and again, hardcoded,
+> in `scripts/build-data.mjs`, which does not import `config.js`. The tab map must land in
+> both or the build and the browser will read different tabs. Better: make the build script
+> import `config.js`, closing the duplication rather than doubling it.
+
+**Baked snapshot.** `data/subnational.json`, keyed by ISO3 → `{ states: [...],
+cities: [...] }`. This mirrors `data/documents.json` (§6): additive, ISO3-keyed, and a
+missing or malformed file degrades to "no sub-national section", never to a broken map.
+It can be split per country later if it grows.
+
+**Model.** Every record carries `level` (`national` / `state` / `city`) and `parent`
+(the parent country's ISO3). `level` already exists in the parser but is hardcoded to
+`'national'` for every block; `parent` is new. Both are additive — no existing field
+changes meaning.
+
+**Tier must become level-aware.** `tier` is currently computed from absolute counts —
+25 of 33 indicators for `full`, 10 for `partial`. A sub-national tab carrying a deliberate
+subset of indicators would score every unit `status`-only and the §2.4 machinery would
+report nonsense. Compute the tier against the **indicator count of the tab the record came
+from**, not a global constant.
+
+### 14.5 Identity and geometry
+
+**States join on ISO 3166-2, not on name** — the same decision, for the same reason, as
+ISO3 at national level (§9). Admin-1 names are worse than country names: `FCT` vs
+`Federal Capital Territory`, Indian state renamings, French vs English forms.
+
+- Geometry from **Natural Earth admin-1 (10m states & provinces)**, via a new
+  `scripts/build-admin1.mjs`. Verified 19 Aug 2026 against
+  `ne_10m_admin_1_states_provinces.geojson`: 4,596 units worldwide, each carrying
+  `iso_3166_2`, `code_hasc` and `adm0_a3` (the country join). ISO 3166-2 coverage is
+  complete for all four priority countries — India 36 units, Nigeria 37, Mexico 33,
+  Brazil 27, with zero missing codes.
+- **Per-country files, built for every atlas country up front.** That world file is
+  ~40 MB unsimplified. `build-admin1.mjs` splits it, simplifies, and writes
+  `data/admin1/<iso3>.geo.json` with features keyed on ISO 3166-2. Loaded on demand when
+  a country's layer opens; nothing admin-1 is in the landing payload.
+
+  > **Superseded decision, 24 Aug 2026.** An earlier draft of this section had the files
+  > generated per country *as each country got data*. That was wrong, and the reason is
+  > worth recording: it would have meant adding Nigeria's state data required someone with
+  > Node to run a script and commit a file — breaking the property the rest of the project
+  > is built on, that adding a country is a sheet edit and nothing else (§1, §3).
+  >
+  > So all 112 atlas countries are built in one pass, once. Measured at 0.01° / 3 decimals:
+  > **3.3 MB for 112 countries, median 19 KB, largest China at 222 KB.** (All 251 countries
+  > Natural Earth carries would be 6.8 MB — the atlas's 112 is the subset worth shipping.)
+  > Per-visitor cost is unchanged, because a visitor still downloads only the country they
+  > open. After this one commit, sub-national data for a covered country is rows in the
+  > sheet and nothing else.
+
+- **Simplification.** Douglas-Peucker at **0.01°** (~1.1 km) with coordinates at 3
+  decimals (~110 m), chosen by rendering Brazil and India through the atlas's own Equal
+  Earth projection and comparing: 0.005° costs ~70% more bytes for no visible gain at
+  country zoom, and 0.05° visibly coarsens coastlines. The script takes `--tolerance` so
+  the trade can be revisited without editing code.
+- **Natural Earth's unit list can lag national reorganisations, and must be checked per
+  country.** Kenya is the cautionary case: the 10m file still carries the 8 pre-2013
+  provinces (`KE-700`…), not the 47 counties that have been the actual admin-1 tier since
+  the 2010 constitution. Where the sheet's units and Natural Earth's disagree, the sheet's
+  units are correct and the geometry needs replacing (GADM, or a national source) before
+  that country's layer ships.
+- **Two alias maps, both in `build-admin1.mjs`, both needed to make the join work.**
+  Natural Earth is not an ISO authority and disagrees with the standard in two ways:
+    - *Unit codes ISO has since changed.* India's four, revised Nov 2023 —
+      `IN-CT`→`IN-CG` Chhattisgarh, `IN-OR`→`IN-OD` Odisha, `IN-TG`→`IN-TS` Telangana,
+      `IN-UT`→`IN-UK` Uttarakhand. The **sheet carries the current ISO code**, because
+      that is what anyone verifying against the standard will look up; the geometry is
+      relabelled to match. Brazil needs no aliases.
+    - *Country codes that are not ISO 3166-1 at all.* Natural Earth files South Sudan as
+      `SDS` and Western Sahara as `SAH`. Without the alias both look like countries with
+      no states — South Sudan has ten, and the first build silently produced 110 files
+      instead of 112.
+- A code in the sheet that resolves to no geometry is a build failure, mirroring the
+  existing ISO3 behaviour.
+- **A country with fewer than two units gets no layer offered.** Western Sahara's single
+  Natural Earth unit carries the placeholder code `EH-X01~` rather than a real ISO value;
+  a one-unit "sub-national layer" is noise, so the UI suppresses it rather than the build
+  omitting the file.
+- `adm0_a3` is used only to split the Natural Earth file at build time. Runtime joins are
+  unchanged: countries continue to join on the ISO-numeric code via `ISO3_TO_NUM`, and
+  admin-1 files are addressed by their `<iso3>` filename.
+- `data/world.geo.json` gains nothing. It stays a generated admin-0 file, rebuilt from
+  `data/world-110m.topo.json` by `build-data.mjs` as it is today; admin-1 geometry never
+  enters it.
+
+**Cities reuse the existing point idiom.** `src/map.js` already draws small states as
+`.point-marker` circles from `SMALL_STATE_POINTS`; a city is the same object with
+coordinates from the sheet. No new rendering path, and phase 2 (§14.8) can ship without
+any admin-1 work at all.
+
+**Disputed internal boundaries need the §9 treatment.** §9 takes an explicit editorial
+position on Western Sahara, Kosovo, Taiwan, Palestine and Crimea at admin-0. Admin-1 for
+the priority countries raises the same question — most sharply Jammu & Kashmir and Ladakh
+in India. The position must be stated in the About text, not inherited silently from
+whatever Natural Earth ships.
+
+### 14.6 Views and routing
+
+**Discoverability first.** A country with sub-national data carries a marker on the status
+map, plus a legend note, and the Coverage view lists which countries have state and city
+data and which do not. Without this, the richest content in the atlas is reachable only by
+clicking countries at random. (§5.6's coverage view is itself still unbuilt — there is no
+`coverage.html` in the repository — so this is a new surface, not an extension of one.)
+
+> Implementation note: a `.tier-mark` style exists in `src/style.css` for exactly this
+> kind of overlay, but is **not currently applied anywhere in `src/map.js`** — the
+> full-profile map marker promised in §2.4 and §5.1 is unbuilt. Whoever wires up the
+> sub-national marker should wire up the full-profile one at the same time; it is the same
+> few lines and it closes an existing gap between this document and the code.
+
+**Entry point.** The country drawer (§5.3) gains a **Sub-national** section: the units with
+data, each with its status, and a stated count ("7 states, 3 cities"). Where polygons
+exist, a *View state-level map* control opens the layer. Where they do not, the section is
+still useful on its own — which is what makes phase 1 shippable.
+
+**The focused layer.**
+
+- Layer and zoom are **separate state**. Zooming to Kenya is not the same as being inside
+  Kenya's sub-national layer, so the layer needs a breadcrumb (`Kenya ▸ States`) with its
+  own exit control. "Reset view" is not an exit.
+- **Neighbouring countries stay visible in flat grey.** A state map floating in white
+  loses the regional context that makes it worth looking at.
+- Clicking a unit opens the **same drawer component**, with a parent-country crumb. No new
+  component, no second drawer.
+- "Colour by" (§5.2) composes with the layer where the indicator exists in that tab's
+  schema, and says so explicitly where it does not.
+
+**Routes** (§11.7 — deep links must survive a copy-paste):
+
+```
+#/country/<iso3>/sub                        the country's sub-national layer
+#/country/<iso3>/state/<iso-3166-2>         one state
+#/country/<iso3>/city/<slug>                one city
+#/country/<iso3>/sub/indicator/<slug>       layer + colour-by
+```
+
+**The router must be generalised, not just extended.** `src/map.js` matches exactly one
+anchored pattern, `^#/country/([a-z]{3})$`. Every route above fails that match and falls
+through to the "no country in the hash" branch, which calls `closeDrawer()` — and
+`closeDrawer()` **rewrites `location.hash` to `#/map`**. A pasted sub-national link would
+therefore be silently destroyed on arrival. The `hashchange` handler needs to parse a route
+rather than test one regex. Note also that `#/map` is written but never matched, and that
+`src/compare.js` owns `#/compare` and `#/compare/<iso3s>` — the route table belongs
+somewhere shared once there is more than one shape of it. §5.2's promised
+`#/map/indicator/<slug>` is also unimplemented today; it should be built with this work,
+since it is the same parser.
+
+**Three rules that protect the numbers.**
+
+1. **No roll-up.** Sub-national values are never aggregated into a national colour. If
+   4 of 36 Nigerian states require helmets, the national map still reports what *national*
+   law says. Aggregation would invent a claim the research does not make.
+2. **Counts stay per level.** "112 countries" must not silently start counting states. Tier
+   (§2.4) is computed per record, and headline counts are reported per level.
+3. **No silent inheritance.** An unresearched unit is No data, never the national colour
+   (cf. §14.2).
+
+**Other views.** The comparison view (§5.4) stays national-only for the first
+sub-national release; state-vs-state comparison (Lagos vs Nairobi) is a strong policy use
+case but should wait until the data model has proven itself. The data table (§5.5) gains
+`Level` and `Parent` columns immediately, and both are included in the CSV export.
+
+**Notes will conflict, and the rule must be written down.** The `Regulations` tab's Notes
+already contain city- and state-level fact (§7.2). Once a `Cities` tab exists, the same
+fact lives in two places and will diverge. **Proposed rule:** the sub-national tab is
+authoritative for a place once a block exists for it, and the country-level Notes are
+edited to remove the duplicated claim. This is an editorial commitment, not a code
+behaviour.
+
+**i18n.** Place names are **not** routed through `t()`. The reason is concrete: on a miss,
+`t()` returns the English string with a **zero-width space prepended**. That character is
+invisible, so the promised "visible marker" never appears on this path — but it does
+corrupt the string, and `src/map.js` matches search input with
+`countryName(iso3).toLowerCase().startsWith(q)`, which a leading ZWSP breaks. Routing 36
+Nigerian state names through `t()` with no `place.*` keys would therefore make all 36
+unsearchable while looking fine on screen. Level words (`State`, `City`, `Province`), the
+new §14.2 status and value labels, and any new indicator names are translated normally in
+all three locales.
+
+> Worth fixing while in this code: the same latent bug affects country names today. The
+> `renderMissing()` helper referenced in `src/i18n.js`'s own comment does not exist; only
+> `tHtml()` and the `data-t` static path mark fallbacks visibly. Either strip the ZWSP
+> before comparison, or mark misses out of band instead of in the string.
+
+### 14.7 Build-time verification
+
+`scripts/build-data.mjs` already exits non-zero on unresolved ISO3 or missing geometry
+(§9, §11.1). The sub-national tabs extend that contract — each of these fails the build
+rather than shipping a wrong map:
+
+- a parent country name that does not match a `Regulations` country
+- an unresolved or malformed ISO 3166-2 code
+- a state code with no admin-1 geometry
+- a latitude or longitude out of range, **or a point that does not fall inside its parent
+  country's polygon** — this single check catches swapped lat/lon and wrong-hemisphere
+  signs, which are the two errors researchers actually make
+- an indicator name present in a sub-national tab but absent from both the `Regulations`
+  schema and the locale files
+- duplicate `(country, place)` blocks
+- a sheet value in the status or indicator columns outside the §4.2 / §4.3 / §14.2
+  vocabulary
+
+**The live path needs the same guards, and it does not have them today.** The build script
+fails loudly, but the browser only `console.warn`s about countries it cannot draw — and
+§14.4 has the sub-national tabs loading live. Validation that exists only in
+`build-data.mjs` protects nobody on the path users actually take. The checks above belong
+in the shared parser, where both paths reach them, and a live sub-national parse that
+trips one must **fall back to the baked snapshot** exactly as the §3 `minCountries` guard
+does, not render partially.
+
+### 14.8 Phasing
+
+Ordered so the expensive geometry work lands last and each phase ships something usable.
+
+| Phase | Scope | Depends on |
+|---|---|---|
+| 1 | Tab format agreed, §14.2 vocabulary signed off, parser generalised (§14.4), records parsed with `level`/`parent`, **Sub-national section in the country drawer** with full sources | nothing new |
+| 2 | **City points** on the map, drawer and deep links | phase 1 |
+| 3 | **State polygons**: `build-admin1.mjs`, per-country files, the focused layer, breadcrumb, colour-by composition | phase 1 |
+| 4 | Sub-national units in the comparison view and Coverage view | phases 2–3 |
+
+Phase 1 delivers real value with **no new geometry, no new map mode, and no change to the
+landing payload** — it is worth shipping on its own.
+
+### 14.9 Success criteria
+
+Extending §11 for the sub-national release:
+
+1. Every sub-national record resolves to a parent country and, for states, to admin-1
+   geometry — zero unresolved joins, enforced by the build script.
+2. A user can tell which countries have sub-national data **without clicking any of them**.
+3. `National law only` and `No data` are never rendered in the same colour, and neither is
+   ever rendered in the plain national status colour.
+4. National headline counts and the national map are byte-for-byte unchanged by the
+   presence of sub-national data.
+5. Landing-page time-to-first-map is unchanged — sub-national data is never on the
+   critical path.
+6. A state or city permalink survives a copy-paste into an email and restores the layer,
+   the selected unit and the active indicator.
+7. Every sub-national claim carries a visible source or an explicit "no source recorded",
+   as at national level (§11.5).
+>>>>>>> Stashed changes

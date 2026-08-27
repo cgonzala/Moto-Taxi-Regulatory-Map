@@ -65,10 +65,18 @@ export const STATUS = {
   local:       { key: 'local',       label: 'Locally Regulated',    color: '#8CB79A' },
   prohibited:  { key: 'prohibited',  label: 'Prohibited',           color: '#9E3232' },
   unregulated: { key: 'unregulated', label: 'Unregulated',          color: '#B3A695' },
+  // Sub-national only, and the reason §14.2 exists: a state with no instrument
+  // of its own, governed by national law, is a FINDING — not the same as
+  // unregulated, and not the same as unresearched. A cool slate against the warm
+  // taupe of Unregulated, so the two never read as the same answer.
+  // Validated: ΔE 15.1 protan / 17.6 normal against Unregulated.
+  national:    { key: 'national',    label: 'National law only',    color: '#5F7C8A' },
   nodata:      { key: 'nodata',      label: 'No data',              color: '#E3DFD7' },
 };
 
 const STATUS_FROM_SHEET = {
+  'national only': 'national',
+  'national law only': 'national',
   'present': 'regulated',
   'fragmented': 'local',
   'mixed status': 'local',
@@ -84,10 +92,15 @@ export const VALUE = {
   required:    { key: 'required',    label: 'Required',        color: '#2B5D3E' },
   notrequired: { key: 'notrequired', label: 'Not required',    color: '#B3A695' },
   mixed:       { key: 'mixed',       label: 'Mixed / unclear', color: '#C98A2B' },
+  // Sub-national counterpart of STATUS.national: this unit is silent on the
+  // requirement, and the national rule is what applies. §14.2
+  national:    { key: 'national',    label: 'Per national law', color: '#5F7C8A' },
   nodata:      { key: 'nodata',      label: 'No data',         color: '#E3DFD7' },
 };
 
 const VALUE_FROM_SHEET = {
+  'national only': 'national',
+  'per national law': 'national',
   'present': 'required',
   'not present': 'notrequired',
   'mixed status': 'mixed',
@@ -130,29 +143,83 @@ export function slugify(s) {
 }
 
 // ---------------------------------------------------------------------------
-// Sheet structure. Rather than hardcoding column offsets, we derive them from
-// the two header rows so that adding an indicator to the sheet does not require
-// a code change.
+// Sheet structure. Both header rows are read, so adding an indicator to the
+// sheet does not require a code change.
 //
 //   row 0 : group headers, sparse (a label appears once, above its first column)
 //   row 1 : indicator names, one per column
-//   col 0 : country name — present only on the first row of each 4-row block
-//   col 1 : country-level summary sentence
-//   col 2 : row label — Written | Enforced | Source | Notes
-//   col 3+: indicators, the first of which is the legislation status
+//
+// The columns BEFORE the indicators differ per tab, so they are described by a
+// layout rather than hardcoded:
+//
+//   Regulations   col 0 country · col 1 summary · col 2 row label · col 3+ indicators
+//   States        col 0 country · col 1 state · col 2 ISO 3166-2 ·
+//                 col 3 summary · col 4 row label · col 5+ indicators
+//
+// A block starts when the layout's `keyCol` is non-empty. For the national tab
+// that is the country column; for a sub-national tab it is the unit column, with
+// the parent country read from the same row — a country name repeats down a
+// sub-national tab, so it cannot be the block key. PRD.md §14.3, §14.4.
 // ---------------------------------------------------------------------------
 
-const FIRST_INDICATOR_COL = 3;
 const ROW_LABELS = ['Written', 'Enforced', 'Source', 'Notes'];
 
-function readSchema(rows) {
+export const LAYOUTS = {
+  national: {
+    level: 'national',
+    keyCol: 0, nameCol: 0, parentCol: null, codeCol: null,
+    summaryCol: 1, labelCol: 2, firstIndicatorCol: 3,
+  },
+  states: {
+    level: 'state',
+    keyCol: 1, nameCol: 1, parentCol: 0, codeCol: 2,
+    summaryCol: 3, labelCol: 4, firstIndicatorCol: 5,
+  },
+};
+
+// Header text that identifies each column role, so a column inserted in the
+// sheet shifts the parser instead of corrupting it. Matched against either
+// header row, case- and punctuation-insensitively.
+const ROLE_HEADERS = {
+  parentCol: ['country'],
+  nameCol: ['state', 'province', 'city', 'unit'],
+  codeCol: ['iso 3166 2', 'iso 31662', 'iso code'],
+};
+
+// Reconcile the declared layout against the sheet's own headers. A disagreement
+// is reported, never silently absorbed: a column role in the wrong place is a
+// mis-parse that would attach values to the wrong indicator.
+export function readLayout(rows, declared) {
+  const layout = { ...declared };
+  const warnings = [];
+
+  const width = Math.max((rows[0] || []).length, (rows[1] || []).length);
+  const header = [];
+  for (let c = 0; c < width; c++) {
+    header[c] = key(rows[0]?.[c]).replace(/[^a-z0-9 ]/g, '') || key(rows[1]?.[c]).replace(/[^a-z0-9 ]/g, '');
+  }
+
+  for (const [role, names] of Object.entries(ROLE_HEADERS)) {
+    if (declared[role] == null) continue;
+    const found = header.findIndex((h) => h && names.includes(h));
+    if (found === -1) {
+      warnings.push(`No header found for ${role}; using declared column ${declared[role]}.`);
+    } else if (found !== declared[role]) {
+      warnings.push(`Header for ${role} sits at column ${found}, layout declares ${declared[role]} — following the header.`);
+      layout[role] = found;
+    }
+  }
+  return { layout, warnings };
+}
+
+function readSchema(rows, layout) {
   const groupRow = rows[0] || [];
   const nameRow = rows[1] || [];
 
   const indicators = [];
   let currentGroup = 'Other';
 
-  for (let c = FIRST_INDICATOR_COL; c < nameRow.length; c++) {
+  for (let c = layout.firstIndicatorCol; c < nameRow.length; c++) {
     // Group labels forward-fill: a label sits above the first column of its group.
     if (norm(groupRow[c])) currentGroup = norm(groupRow[c]);
 
@@ -164,7 +231,7 @@ function readSchema(rows) {
       name,
       slug: slugify(name),
       group: currentGroup,
-      isLegislation: c === FIRST_INDICATOR_COL,
+      isLegislation: c === layout.firstIndicatorCol,
     });
   }
 
@@ -180,44 +247,46 @@ function readSchema(rows) {
 // Main entry point.
 // ---------------------------------------------------------------------------
 
-export function buildAtlas(csvText, { resolveISO3 = () => null } = {}) {
-  const rows = parseCSV(csvText);
-  const { indicators, groups } = readSchema(rows);
-
-  const countries = [];
+// Read the 4-row blocks of any tab into records. Shared by the national and
+// sub-national paths so the two cannot drift in how they read a block.
+function readBlocks(rows, layout, indicators) {
+  const records = [];
   const warnings = [];
   let current = null;
+  let parent = null;
 
   const flush = () => {
-    if (!current) return;
-    // Drop nameless blocks — the sheet has a trailing empty 4-row block that a
-    // naive parser attributes to the previous country. PRD.md §2.3.1
-    if (!current.name) return;
-    countries.push(current);
+    // Drop nameless blocks — every tab so far has trailing empty ones, and a
+    // naive parser attributes them to the previous record. PRD.md §2.3.1
+    if (current && current.name) records.push(current);
   };
 
   for (let r = 2; r < rows.length; r++) {
     const row = rows[r];
     if (!row) continue;
 
-    const name = norm(row[0]);
-    const label = norm(row[2]);
+    // The parent country forward-fills down a sub-national tab; the unit name
+    // does not, which is what makes it usable as the block key.
+    if (layout.parentCol != null && norm(row[layout.parentCol])) {
+      parent = norm(row[layout.parentCol]);
+    }
 
-    if (name) {
+    const keyVal = norm(row[layout.keyCol]);
+    if (keyVal) {
       flush();
       current = {
-        name,
-        slug: slugify(name),
-        iso3: resolveISO3(name),
-        summary: norm(row[1]),
-        level: 'national',           // subnational support is additive. PRD.md §7.2
-        status: null,
+        name: norm(row[layout.nameCol]),
+        slug: slugify(norm(row[layout.nameCol])),
+        level: layout.level,
+        summary: layout.summaryCol == null ? '' : norm(row[layout.summaryCol]),
         indicators: {},
       };
-      if (!current.iso3) warnings.push(`Unresolved ISO3: "${name}"`);
+      if (layout.parentCol != null) current.parentName = parent;
+      if (layout.codeCol != null) current.code = norm(row[layout.codeCol]);
     }
 
     if (!current) continue;
+    const label = norm(row[layout.labelCol]);
     if (!ROW_LABELS.includes(label)) continue;
 
     for (const ind of indicators) {
@@ -235,26 +304,51 @@ export function buildAtlas(csvText, { resolveISO3 = () => null } = {}) {
     }
   }
   flush();
+  return { records, warnings };
+}
 
-  // Derive per-country status and coverage tier. Tier is computed, never
-  // hardcoded, so it improves automatically as the sheet is filled in. PRD.md §2.4
+// Status, source, notes and coverage tier for one record.
+//
+// Tier is relative to the number of indicators in the record's OWN tab, not a
+// global constant. A sub-national tab may deliberately carry a subset, and
+// scoring it against 33 would report every unit as status-only. PRD.md §14.4
+function deriveRecord(rec, indicators, legislation) {
+  const leg = rec.indicators[legislation.slug];
+  rec.status = statusOf(leg?.written).key;
+  rec.statusSource = leg?.source || '';
+  rec.statusNotes = leg?.notes || '';
+
+  const total = indicators.length - 1;   // excluding legislation itself
+  let filled = 0;
+  for (const ind of indicators) {
+    if (ind.isLegislation) continue;
+    if (rec.indicators[ind.slug]?.written) filled++;
+  }
+  rec.filled = filled;
+  rec.indicatorTotal = total;
+  const share = total ? filled / total : 0;
+  rec.tier = share >= 25 / 33 ? 'full' : share >= 10 / 33 ? 'partial' : 'status';
+  return rec;
+}
+
+// ---------------------------------------------------------------------------
+// Main entry point.
+// ---------------------------------------------------------------------------
+
+export function buildAtlas(csvText, { resolveISO3 = () => null } = {}) {
+  const rows = parseCSV(csvText);
+  const { layout, warnings: layoutWarnings } = readLayout(rows, LAYOUTS.national);
+  const { indicators, groups } = readSchema(rows, layout);
+  const { records } = readBlocks(rows, layout, indicators);
+
+  const warnings = [...layoutWarnings];
   const legislation = indicators.find((i) => i.isLegislation);
+  const countries = [];
 
-  for (const c of countries) {
-    const leg = c.indicators[legislation.slug];
-    c.status = statusOf(leg?.written).key;
-    c.statusSource = leg?.source || '';
-    c.statusNotes = leg?.notes || '';
-
-    // Count indicators that carry a real written value, excluding legislation itself.
-    let filled = 0;
-    for (const ind of indicators) {
-      if (ind.isLegislation) continue;
-      const v = c.indicators[ind.slug];
-      if (v && v.written) filled++;
-    }
-    c.filled = filled;
-    c.tier = filled >= 25 ? 'full' : filled >= 10 ? 'partial' : 'status';
+  for (const rec of records) {
+    rec.iso3 = resolveISO3(rec.name);
+    if (!rec.iso3) warnings.push(`Unresolved ISO3: "${rec.name}"`);
+    countries.push(deriveRecord(rec, indicators, legislation));
   }
 
   countries.sort((a, b) => a.name.localeCompare(b.name));
@@ -270,5 +364,81 @@ export function buildAtlas(csvText, { resolveISO3 = () => null } = {}) {
     groups,
     indicators: indicators.map(({ col, ...rest }) => rest),
     countries,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sub-national tabs. PRD.md §14
+//
+// Returns units keyed by parent ISO3 so the shape matches data/documents.json:
+// additive, ISO3-keyed, and a missing or malformed source degrades to "no
+// sub-national data" rather than to a broken map.
+//
+// Validation is returned rather than thrown. The build script turns these into
+// a hard failure; the browser records them and carries on with what parsed, so a
+// half-edited sheet cannot blank the national map.
+// ---------------------------------------------------------------------------
+
+export function buildSubnational(csvText, {
+  resolveISO3 = () => null,
+  layout: declared = LAYOUTS.states,
+} = {}) {
+  const rows = parseCSV(csvText);
+  const { layout, warnings: layoutWarnings } = readLayout(rows, declared);
+  const { indicators, groups } = readSchema(rows, layout);
+  const { records } = readBlocks(rows, layout, indicators);
+
+  const warnings = [...layoutWarnings];
+  const errors = [];
+  const legislation = indicators.find((i) => i.isLegislation);
+  if (!legislation) {
+    return { meta: { unitCount: 0, errors: ['No indicator columns found.'], warnings }, byCountry: {} };
+  }
+
+  const byCountry = {};
+  const seen = new Map();   // code → unit name, to catch a code used twice
+
+  for (const rec of records) {
+    const iso3 = resolveISO3(rec.parentName || '');
+    if (!iso3) {
+      errors.push(`${rec.level} "${rec.name}": parent country "${rec.parentName || ''}" does not resolve to a country.`);
+      continue;
+    }
+    if (!rec.code) {
+      errors.push(`${rec.parentName} / ${rec.name}: no ISO 3166-2 code — cannot be joined to a shape.`);
+      continue;
+    }
+    // The same code on two units means one of them will silently take the
+    // other's shape. That is worse than no map at all, so it is an error.
+    if (seen.has(rec.code)) {
+      errors.push(`Code ${rec.code} is used by both "${seen.get(rec.code)}" and "${rec.name}".`);
+      continue;
+    }
+    seen.set(rec.code, rec.name);
+
+    rec.parent = iso3;
+    delete rec.parentName;
+    deriveRecord(rec, indicators, legislation);
+
+    (byCountry[iso3] ||= []).push(rec);
+  }
+
+  for (const list of Object.values(byCountry)) {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  return {
+    meta: {
+      generated: new Date().toISOString(),
+      level: layout.level,
+      unitCount: Object.values(byCountry).reduce((n, l) => n + l.length, 0),
+      countryCount: Object.keys(byCountry).length,
+      indicatorCount: indicators.length,
+      errors,
+      warnings,
+    },
+    groups,
+    indicators: indicators.map(({ col, ...rest }) => rest),
+    byCountry,
   };
 }

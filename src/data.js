@@ -3,7 +3,12 @@
 // Live sheet first, baked snapshot as fallback. Every page uses this, so the
 // map and the comparison view can never disagree about what the data says.
 
+<<<<<<< Updated upstream
 import { buildAtlas } from './parse-atlas.js';
+=======
+import { buildAtlas, buildSubnational } from './parse-atlas.js';
+import { initSourceLinks } from './sources.js';
+>>>>>>> Stashed changes
 import { resolveISO3 } from './iso3.js';
 import { CONFIG } from '../config.js';
 
@@ -32,6 +37,52 @@ export async function loadAtlas() {
     const res = await fetchWithTimeout('data/atlas.json', CONFIG.localTimeoutMs);
     return { atlas: await res.json(), live: false, note: err.message };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sub-national units. PRD.md §14.4
+//
+// Deliberately NOT part of loadAtlas: it is fetched only when a caller asks, so
+// the landing page's time-to-first-map is untouched. Live tab first, baked
+// snapshot second, and an empty result if both fail — a country with no units
+// simply has no sub-national section, exactly as documents.json behaves.
+//
+// Resolves to { byCountry, live, note, meta }. Never rejects.
+// ---------------------------------------------------------------------------
+
+let subnationalPromise = null;
+
+export function loadSubnational() {
+  // Memoised: the drawer, the layer and the routes all ask independently, and
+  // none of them should trigger a second fetch.
+  subnationalPromise ||= (async () => {
+    const empty = (note) => ({ byCountry: {}, live: false, note, meta: null });
+
+    try {
+      const res = await fetchWithTimeout(CONFIG.subnationalCSV.states, CONFIG.liveTimeoutMs);
+      const parsed = buildSubnational(await res.text(), { resolveISO3 });
+      if (parsed.meta.unitCount < CONFIG.minSubnationalUnits) {
+        throw new Error(`only ${parsed.meta.unitCount} units parsed`);
+      }
+      // Errors here are data faults the build script would have rejected. The
+      // browser cannot reject, so it reports them and keeps what parsed.
+      if (parsed.meta.errors.length) {
+        console.warn(`[atlas] sub-national data has ${parsed.meta.errors.length} problem(s):`,
+          parsed.meta.errors);
+      }
+      return { byCountry: parsed.byCountry, live: true, note: null, meta: parsed.meta };
+    } catch (err) {
+      try {
+        const res = await fetchWithTimeout('data/subnational.json', CONFIG.localTimeoutMs);
+        const snap = await res.json();
+        return { byCountry: snap.byCountry ?? {}, live: false, note: err.message, meta: snap.meta ?? null };
+      } catch {
+        return empty(err.message);
+      }
+    }
+  })();
+
+  return subnationalPromise;
 }
 
 // Shared header treatment for the live/snapshot indicator. Imports i18n

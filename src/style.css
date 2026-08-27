@@ -102,11 +102,149 @@ main { flex: 1; position: relative; overflow: hidden; }
 /* Hover/selected strokes are thicker AND raised to the end of the DOM in
    map.js — the raise is what stops neighbouring countries from overpainting
    the state; without it, a wider stroke would still get clobbered. */
-.country { stroke: var(--land-edge); stroke-width: 0.4; stroke-linejoin: round; transition: opacity .15s; }
+/* non-scaling-stroke keeps every border one constant hairline at any zoom.
+   Without it a stroke set for the world view becomes a fat band once you are
+   zoomed into a country, which is what made the outlines look inconsistent. */
+.country {
+  stroke: var(--land-edge); stroke-width: 0.9; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; transition: opacity .15s;
+}
 .country.interactive { cursor: pointer; }
-.country.interactive:hover { stroke: var(--ink); stroke-width: 0.9; }
+/* No hover stroke on the shape itself — see setHoverOutline() in map.js. */
 .country.dimmed { opacity: 0.22; }
-.country.selected { stroke: var(--ink); stroke-width: 1.2; }
+/* No stroke here — see paintOutline() in map.js. A stroke on the shape itself
+   is half-overpainted by every neighbour, which is what made the outline change
+   thickness from one border to the next. */
+.country.selected { stroke: var(--land-edge); stroke-width: 0.9; }
+
+/* The selected country's outline, drawn last so nothing can paint over it. */
+.outline.hover { stroke-width: 1.6; opacity: .75; }
+.outline {
+  fill: none; stroke: var(--ink); stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------- sub-national layer */
+/* PRD §14.6. Countries keep their shapes underneath but flatten to one neutral,
+   so the focused country reads as figure and the region stays as ground. */
+/* Opaque, not translucent: at .85 the ground showed through and read as a grey
+   halo along every border. */
+#map g.layered .country { fill: var(--ground-deep) !important; opacity: 1; }
+#map g.layered .country.interactive { cursor: default; }
+#map g.layered .country.interactive:hover { stroke: var(--land-edge); stroke-width: 0.9; }
+#map g.layered .point-marker { display: none; }
+
+/* The country's silhouette in a layer, built from the units' own outer edges at
+   build time. Drawn last, over the units, and never filled. */
+.unit-outline {
+  fill: none; stroke: var(--ink); stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.unit {
+  stroke: #fff; stroke-width: 1; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; cursor: pointer; transition: opacity .15s;
+}
+/* Hover and selection are drawn as overlays, not as strokes on the shape. A
+   stroke here is half-covered by whichever neighbour paints next. */
+.unit.dimmed { opacity: 0.22; }
+/* A shape with no row in the sheet: hatched, not coloured, and not clickable —
+   the same distinction the world map draws for a country outside the dataset. */
+.unit.unmapped { fill: url(#not-researched) !important; cursor: default; }
+/* Nothing to select, so nothing to highlight. */
+
+/* Breadcrumb. The layer is its own mode, so it gets its own exit — "Reset view"
+   changes the zoom, which is a different thing. */
+.layer-bar {
+  position: absolute; top: 14px; left: 18px; z-index: 12;
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px 8px 13px;
+  background: rgba(255,255,255,.95); border: 1px solid var(--rule); border-radius: 3px;
+  font-size: 11.5px; color: var(--ink-soft);
+}
+.layer-bar[hidden] { display: none; }
+.layer-bar .crumb-country { font-family: var(--display); font-weight: 600; font-size: 13px; color: var(--ink); }
+.layer-bar .crumb-sep { color: var(--ink-faint); }
+.layer-bar .crumb-count { color: var(--ink-faint); font-size: 10px; }
+.layer-bar button {
+  font-family: var(--ui); font-size: 9.5px; font-weight: 500;
+  letter-spacing: 0.07em; text-transform: uppercase;
+  padding: 5px 9px; margin-left: 4px;
+  background: transparent; color: var(--ink-soft);
+  border: 1px solid var(--rule); border-radius: 3px; cursor: pointer;
+}
+.layer-bar button:hover { background: var(--ground-deep); color: var(--ink); }
+
+/* Level toggle — national / state / cities, under the country description.
+   Rendered only where more than one level exists. PRD §14.6 */
+.level-toggle {
+  display: inline-flex; margin: 4px 0 14px;
+  border: 1px solid var(--rule); border-radius: 4px; overflow: hidden;
+  background: var(--ground-deep);
+}
+.level-toggle .lvl {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 13px;
+  font-family: var(--ui); font-size: 10px; font-weight: 500;
+  letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--ink-soft); background: transparent;
+  border: 0; border-right: 1px solid var(--rule);
+  cursor: pointer; transition: background .12s, color .12s;
+}
+.level-toggle .lvl:last-child { border-right: 0; }
+.level-toggle .lvl:hover { background: #fff; color: var(--ink); }
+.level-toggle .lvl.on { background: var(--brand-blue-ink); color: #fff; }
+.level-toggle .lvl.on:hover { background: var(--brand-blue-ink); color: #fff; }
+.level-toggle .lvl .n {
+  font-size: 9px; font-variant-numeric: tabular-nums;
+  padding: 1px 4px; border-radius: 2px;
+  background: rgba(0,0,0,.07); color: inherit;
+}
+.level-toggle .lvl.on .n { background: rgba(255,255,255,.22); }
+
+/* Drawer: the Sub-national section of a country */
+.sub-open {
+  font-family: var(--ui); font-size: 9.5px; font-weight: 500;
+  letter-spacing: 0.07em; text-transform: uppercase;
+  padding: 7px 11px; margin: 0 0 10px;
+  background: #fff; color: var(--brand-blue-ink);
+  border: 1px solid var(--brand-blue-ui); border-radius: 3px; cursor: pointer;
+}
+.sub-open:hover { background: var(--brand-blue-ink); color: #fff; border-color: var(--brand-blue-ink); }
+
+.sub-list { display: flex; flex-direction: column; gap: 2px; }
+.sub-row {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 9px; text-align: left;
+  background: var(--ground-deep); border: 1px solid transparent; border-radius: 3px;
+  font-family: var(--ui); font-size: 12px; color: var(--ink); cursor: pointer;
+}
+.sub-row:hover { background: #fff; border-color: var(--rule); }
+.sub-row .sw { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.sub-row .nm { flex: 1; }
+/* The legislation status in words. Colour alone is not enough (§9), and the ISO
+   code is a join key rather than something a reader needs. */
+.sub-row .st { font-size: 10px; color: var(--ink-soft); text-align: right; }
+.sub-row.bare .st { color: var(--ink-faint); }
+/* Present so the layer is complete, but carrying no researched value yet. */
+.sub-row.bare { background: transparent; color: var(--ink-soft); }
+.sub-row.bare:hover { background: var(--ground-deep); border-color: transparent; }
+
+.unit-crumb {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  font-size: 11.5px; color: var(--ink-soft); margin: 0 0 10px;
+}
+.unit-crumb button {
+  font-family: var(--ui); font-size: 11.5px; color: var(--brand-blue-ink);
+  background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.unit-crumb .cd { font-size: 9.5px; color: var(--ink-faint); }
+.sub-empty { font-size: 12px; color: var(--ink-soft); margin: 10px 0 0; }
 
 /* Small states that have no polygon at 110m are drawn as markers instead. */
 .point-marker { stroke: #fff; stroke-width: 1.2; cursor: pointer; }
